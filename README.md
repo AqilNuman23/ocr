@@ -1,0 +1,159 @@
+# Malaysian ID and Driving License OCR Service
+
+A FastAPI-based OCR service that extracts structured information from images of Malaysian identity cards (MyKad) and Malaysian driving licenses.
+
+The service uses EasyOCR to recognize text and OpenCV to decode uploaded images. It detects whether the document is a MyKad or driving license, organizes OCR results into a JSON response, and performs basic consistency checks for MyKad images.
+
+## Features
+
+- Detects MyKad and Malaysian driving licenses
+- Extracts identity and driving-license details:
+  - Document type
+  - 12-digit IC number
+  - Date of birth
+  - Name
+  - Address
+  - Gender
+  - Religion
+  - Driving class
+  - License validity period
+- Returns the original recognized text as `raw_text`
+- Infers MyKad date of birth and gender from the IC number
+- Checks MyKad:
+  - Calendar validity of the birth date
+  - Birth-place code format
+  - Gender parity
+  - Postcode/state consistency
+  - Approximate image sharpness
+- Provides Swagger UI for interactive API testing
+- Runs locally with Python or as a Docker container
+
+## API
+
+### Upload a document
+
+```http
+POST /api/v1/ocr
+Content-Type: multipart/form-data
+```
+
+Field:
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `file` | Image file | Yes | MyKad or Malaysian driving license image |
+
+Example request:
+
+```bash
+curl -X POST "http://localhost:8000/api/v1/ocr" \
+  -F "file=@/path/to/document.jpg"
+```
+
+Example response:
+
+```json
+{
+  "document_type": "MyKad (Malaysian IC)",
+  "id_number": "YYMMDD-PP-XXXX",
+  "date_of_birth": "YYYY-MM-DD",
+  "name": "EXAMPLE NAME",
+  "address": "Example address",
+  "gender": "LELAKI (MALE)",
+  "religion": "ISLAM",
+  "driving_class": null,
+  "validity_period": null,
+  "raw_text": [
+    "Recognized text"
+  ],
+  "validation": {
+    "status": "no_rules_flagged",
+    "risk_score": 0,
+    "checks": [],
+    "image_quality": {
+      "width": 1280,
+      "height": 720,
+      "blur_score": 100.0,
+      "status": "passed"
+    },
+    "limitation": "Image-only OCR checks cannot authenticate a MyKad or replace chip, document, or liveness verification."
+  }
+}
+```
+
+> OCR accuracy varies with image quality, lighting, blur, glare, card layout, and perspective.
+
+## Validation Limitations
+
+The `validation` section is not an authenticity verdict. It reports explainable, image-only consistency signals based on OCR output and basic image properties.
+
+It does not verify the physical document, MyKad chip data, government records, photograph identity, or tamper resistance. Use an officially approved verification process for identity authentication.
+
+## Requirements
+
+- Python 3.10+
+- FastAPI
+- Uvicorn
+- python-multipart
+- EasyOCR
+- OpenCV
+- NumPy
+
+## Local Setup
+
+Create a virtual environment and install dependencies:
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate
+pip install fastapi uvicorn python-multipart easyocr opencv-python-headless numpy
+```
+
+Start the server:
+
+```bash
+python app.py
+```
+
+The API will be available at:
+
+- API: http://localhost:8000
+- Swagger documentation: http://localhost:8000/docs
+- OpenAPI JSON: http://localhost:8000/openapi.json
+
+## Docker
+
+Build the image:
+
+```bash
+docker build -t malaysian-ocr .
+```
+
+Run the container:
+
+```bash
+docker run --rm -p 8000:8000 malaysian-ocr
+```
+
+Then open http://localhost:8000/docs.
+
+## Project Structure
+
+```text
+.
+├── app.py       # FastAPI application, OCR parsing, and MyKad validation
+├── Dockerfile   # Container setup for the OCR service
+└── README.md    # Project documentation
+```
+
+## Privacy and Security
+
+Uploaded identity documents may contain sensitive personal data. In production:
+
+- Use HTTPS
+- Apply authentication and authorization
+- Limit uploaded file size and accepted media types
+- Add request rate limiting
+- Avoid logging IC numbers or raw OCR text
+- Delete uploaded images after processing
+- Do not store identity data without a clear lawful purpose and retention policy
