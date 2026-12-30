@@ -3,6 +3,8 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 models/*.joblib
+models/*.pt
+models/*.log
 training/data/*
 !training/data/README.md
 !training/data/example.csv

@@ -1,0 +1,8 @@
+# Extra packages for training; install a CUDA build of torch first (see detection/README.md).
+-r requirements.txt
+torch
+torchvision
+pillow
+pycocotools
+pytest
+httpx

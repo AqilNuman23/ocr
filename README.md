@@ -53,6 +53,20 @@ python train_assessment.py --data training/data/dataset.csv --output models/asse
 
 Restart the API after training. The API automatically loads `models/assessment.joblib` and reports `model_used: true`. Set `OCR_ASSESSMENT_MODEL` to use a different model path.
 
+## Train the Optional Region Detector
+
+A TorchVision Faster R-CNN model can locate the card, portrait, and text fields. Each text region is then cropped and read by EasyOCR. Follow [detection/README.md](detection/README.md) to generate synthetic data, annotate permitted images in CVAT, and train locally.
+
+The API loads `models/detector.pt` at startup if it exists; set `OCR_DETECTOR_MODEL` to use a different path. Responses always include a `detection` object:
+
+- `model_used`: whether a detector was loaded
+- `model_training_data`: what the detector was trained on, for example `synthetic`
+- `regions`: label, score, `[x1, y1, x2, y2]` box, and `text` for text regions
+- `fields_filled`: top-level fields that were empty after text parsing and were filled from a region
+- `fields_replaced`: the parser's original `name` or `address` when region text replaced it
+
+For `name` and `address`, text from the detected region replaces the parser's value. Other fields keep the value the parser read. The one exception is `religion`: `NON-ISLAM` is only the parser's default, so a detected religion box replaces it with `ISLAM`, or with `null` if the text is unreadable. Detecting a card region does not authenticate a document.
+
 ## API
 
 ### Upload a document
@@ -108,6 +122,10 @@ Example response:
 
 > OCR accuracy varies with image quality, lighting, blur, glare, card layout, and perspective.
 
+### Get an annotated image
+
+`POST /api/v1/ocr/annotated` takes the same upload and returns a PNG, which Swagger UI displays inline. Green boxes raised no flag. Red boxes are numbered to match the flags listed under the image. Boxes need a trained region detector; without one, only the summary is added.
+
 ## Validation Limitations
 
 The `validation` section is not an authenticity verdict. It reports explainable, image-only consistency signals based on OCR output and basic image properties.
@@ -131,7 +149,7 @@ Create a virtual environment and install dependencies:
 ```bash
 python -m venv .venv
 .venv\Scripts\activate
-pip install fastapi uvicorn python-multipart easyocr opencv-python-headless numpy
+pip install -r requirements.txt
 ```
 
 Start the server:
@@ -160,15 +178,28 @@ Run the container:
 docker run --rm -p 8000:8000 malaysian-ocr
 ```
 
+Trained models are not built into the image. To use them, mount the folder:
+
+```bash
+docker run --rm -p 8000:8000 -v "${PWD}/models:/app/models:ro" malaysian-ocr
+```
+
 Then open http://localhost:8000/docs.
 
 ## Project Structure
 
 ```text
 .
-├── app.py       # FastAPI application, OCR parsing, and MyKad validation
-├── Dockerfile   # Container setup for the OCR service
-└── README.md    # Project documentation
+├── app.py                 # FastAPI application, OCR parsing, and MyKad validation
+├── annotate.py            # Draws regions and flags onto the uploaded image
+├── ocr_assessment.py      # Optional human-review classifier
+├── train_assessment.py    # Trains the human-review classifier
+├── region_detector.py     # Optional card/field detector used by the API
+├── detection/             # Synthetic data, dataset checks, training, evaluation
+├── tests/                 # Region-detection tests
+├── training/data/         # Local datasets (ignored by Git)
+├── Dockerfile             # Container setup for the OCR service
+└── README.md              # Project documentation
 ```
 
 ## Privacy and Security

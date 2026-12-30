@@ -20,6 +20,8 @@ EXPOSE 8000
 # Copy the app.py file into the container
 COPY app.py .
 COPY ocr_assessment.py .
+COPY region_detector.py .
+COPY annotate.py .
 
 # Run the FastAPI server on start
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]

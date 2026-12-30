@@ -4,14 +4,17 @@ import cv2
 import numpy as np
 import easyocr
 from fastapi import FastAPI, File, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from annotate import annotate
 from ocr_assessment import OCRAssessment
+from region_detector import RegionDetector
 
 app = FastAPI(title="Malaysian ID & Driving License OCR Service")
 
 # Initialize EasyOCR
 reader = easyocr.Reader(['en', 'ms'], gpu=False)
 ocr_assessment = OCRAssessment()
+region_detector = RegionDetector()
 
 # Static background labels to completely strip from extracted values
 STATIC_LABELS = [
@@ -400,22 +403,124 @@ def parse_document(ocr_results):
 
         return data
 
-@app.post("/api/v1/ocr")
-async def ocr_card(file: UploadFile = File(...)):
-    contents = await file.read()
-    nparr = np.frombuffer(contents, np.uint8)
-    img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-    if img is None:
-        return JSONResponse(status_code=400, content={"detail": "Uploaded file is not a readable image."})
+REGION_FIELDS = {
+    "id_number": "id_number",
+    "name": "name",
+    "address": "address",
+    "license_class": "driving_class",
+    "validity": "validity_period",
+    "gender": "gender",
+    "religion": "religion",
+}
+CARD_DOCUMENT_TYPES = {
+    "mykad": "MyKad (Malaysian IC)",
+    "driving_license": "Malaysian Driving License",
+}
 
+
+# Region crops read these better than line order, which often appends unrelated text.
+REGION_PREFERRED_LABELS = ("name", "address")
+
+
+def merge_regions(data, regions):
+    """Merge text read from detected regions into the parsed fields.
+
+    Name and address prefer the region text. Other fields are only filled when
+    the parser left them empty. Returns the filled field names and a dict of
+    the parser values that were replaced.
+    """
+    filled = []
+    replaced = {}
+
+    def fill(field, value):
+        if value and not data[field]:
+            data[field] = value
+            filled.append(field)
+
+    for region in regions:
+        label = region["label"]
+        # NON-ISLAM is only the parser's default when it read no religion text. A detected
+        # religion box contradicts it, even if the text inside is unreadable.
+        if label == "religion" and data["religion"] == "NON-ISLAM":
+            data["religion"] = None
+        if label in CARD_DOCUMENT_TYPES and data["document_type"] == "Unknown":
+            data["document_type"] = CARD_DOCUMENT_TYPES[label]
+            filled.append("document_type")
+        elif label in REGION_FIELDS and region["text"]:
+            text = region["text"]
+            field = REGION_FIELDS[label]
+            if label in REGION_PREFERRED_LABELS:
+                text = scrub_static_labels(text)
+                if text and data[field] and data[field] != text:
+                    replaced[field] = data[field]
+                    data[field] = text
+            fill(field, text)
+
+    if "id_number" in filled:
+        raw_ic = data["id_number"].replace("-", "")
+        birth_date = parse_mykad_birth_date(raw_ic)
+        fill("date_of_birth", birth_date.isoformat() if birth_date else None)
+        fill("gender", "LELAKI (MALE)" if int(raw_ic[-1]) % 2 else "PEREMPUAN (FEMALE)")
+    return filled, replaced
+
+
+def decode_image(contents):
+    """Return a BGR image, or None when the upload is not a readable image."""
+    if not contents:
+        return None
+    return cv2.imdecode(np.frombuffer(contents, np.uint8), cv2.IMREAD_COLOR)
+
+
+def unreadable_image():
+    return JSONResponse(status_code=400, content={"detail": "Uploaded file is not a readable image."})
+
+
+def analyze_image(img):
+    """Run OCR, region detection and checks; shared by the JSON and image endpoints."""
     ocr_results = reader.readtext(img, detail=1)
     parsed_output = parse_document(ocr_results)
+    detection = {"model_used": region_detector.available}
+    if region_detector.available:
+        regions = region_detector.read_regions(img, reader)
+        filled, replaced = merge_regions(parsed_output, regions)
+        detection.update({
+            "model_training_data": region_detector.training_data,
+            "regions": regions,
+            "fields_filled": filled,
+            "fields_replaced": replaced,
+        })
+    parsed_output["detection"] = detection
     if parsed_output["document_type"] == "MyKad (Malaysian IC)":
         parsed_output["validation"] = validate_mykad_data(parsed_output, img)
 
     parsed_output["assessment"] = ocr_assessment.assess(img, ocr_results, parsed_output)
 
-    return JSONResponse(content=parsed_output)
+    return parsed_output
+
+
+@app.post("/api/v1/ocr", summary="Read a card and return JSON")
+async def ocr_card(file: UploadFile = File(...)):
+    img = decode_image(await file.read())
+    if img is None:
+        return unreadable_image()
+    return JSONResponse(content=analyze_image(img))
+
+
+@app.post(
+    "/api/v1/ocr/annotated",
+    summary="Read a card and return the image with regions and flags marked",
+    response_class=Response,
+    responses={200: {"content": {"image/png": {}}, "description": "Annotated image"},
+               400: {"description": "Not a readable image"}},
+)
+async def ocr_card_annotated(file: UploadFile = File(...)):
+    """Green boxes raised no flag. Red boxes are numbered to match the flags listed below the image."""
+    img = decode_image(await file.read())
+    if img is None:
+        return unreadable_image()
+    encoded = cv2.imencode(".png", annotate(img, analyze_image(img)))[1]
+    # The output shows personal data, so tell clients not to cache it.
+    return Response(encoded.tobytes(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 if __name__ == "__main__":
     import uvicorn
