@@ -27,6 +27,31 @@ The service uses EasyOCR to recognize text and OpenCV to decode uploaded images.
   - Approximate image sharpness
 - Provides Swagger UI for interactive API testing
 - Runs locally with Python or as a Docker container
+- Includes an optional open-source, local OCR human-review classifier
+
+## Train the Optional Assessment Model
+
+The base API includes explainable blur, contrast, and OCR-confidence checks. For a learned review prioritization model, collect consented and anonymized training samples and create `training/data/dataset.csv`:
+
+```csv
+image_path,needs_review
+consented-samples/clear-001.jpg,0
+consented-samples/blurry-001.jpg,1
+```
+
+Install the training dependency:
+
+```bash
+pip install -r requirements.txt
+```
+
+Train and evaluate a logistic-regression model using EasyOCR, OpenCV, scikit-learn, and joblib:
+
+```bash
+python train_assessment.py --data training/data/dataset.csv --output models/assessment.joblib
+```
+
+Restart the API after training. The API automatically loads `models/assessment.joblib` and reports `model_used: true`. Set `OCR_ASSESSMENT_MODEL` to use a different model path.
 
 ## API
 

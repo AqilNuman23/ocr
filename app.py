@@ -5,11 +5,13 @@ import numpy as np
 import easyocr
 from fastapi import FastAPI, File, UploadFile
 from fastapi.responses import JSONResponse
+from ocr_assessment import OCRAssessment
 
 app = FastAPI(title="Malaysian ID & Driving License OCR Service")
 
 # Initialize EasyOCR
 reader = easyocr.Reader(['en', 'ms'], gpu=False)
+ocr_assessment = OCRAssessment()
 
 # Static background labels to completely strip from extracted values
 STATIC_LABELS = [
@@ -410,6 +412,8 @@ async def ocr_card(file: UploadFile = File(...)):
     parsed_output = parse_document(ocr_results)
     if parsed_output["document_type"] == "MyKad (Malaysian IC)":
         parsed_output["validation"] = validate_mykad_data(parsed_output, img)
+
+    parsed_output["assessment"] = ocr_assessment.assess(img, ocr_results, parsed_output)
 
     return JSONResponse(content=parsed_output)
 

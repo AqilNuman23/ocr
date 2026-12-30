@@ -12,13 +12,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 # Install python dependencies directly
-RUN pip install --no-cache-dir fastapi uvicorn python-multipart easyocr opencv-python-headless
+RUN pip install --no-cache-dir fastapi uvicorn python-multipart easyocr opencv-python-headless numpy scikit-learn joblib pandas
 
 # Expose the API port
 EXPOSE 8000
 
 # Copy the app.py file into the container
 COPY app.py .
+COPY ocr_assessment.py .
 
 # Run the FastAPI server on start
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
